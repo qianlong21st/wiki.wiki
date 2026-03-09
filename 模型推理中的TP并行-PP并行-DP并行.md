@@ -1,6 +1,7 @@
 # 1. 模型推理
 [模型推理中的并行策略](https://finance.sina.com.cn/tech/digi/2025-11-29/doc-infzamtv8010291.shtml)
-## 1.1 TP分组
+## 1.1 TP并行及driver_worker
+<img width="732" height="443" alt="image" src="https://github.com/user-attachments/assets/6e194e13-f393-4a5c-b79e-bb80c43c5e17" />
 
 ```python
 # 核心分组公式
