@@ -18,21 +18,13 @@ TP组1:         [4, 5, 6, 7]  # 包含rank4-7
 ## 1.2 driver_worker
 在vLLM的多进程架构中，driver_worker是张量并行（Tensor Parallel, TP）​ 组中的主协调工作进程，它负责协调组内的多个worker并收集/汇总最终结果。
 其计算公式为：`is_driver_worker = rank % tensor_parallel_size == 0`
-
-<html>
-<body>
-<!--StartFragment--><html><head></head><body><div class="hyc-common-markdown__table-wrapper" data-has-scroll="false">
-描述 | 重要性
--- | --
-通信协调​ | 管理TP组内的进程间通信 | 关键
-结果收集​ | 收集TP组内所有worker的计算结果 | 核心
-梯度同步​ | 训练时协调梯度同步（如使用TP） | 训练时关键
-资源管理​ | 管理组内共享资源（如内存） | 重要
-故障处理​ | 监控组内worker健康状态 | 容错必需
-
-</div><h2></h2></body></html><!--EndFragment-->
-</body>
-</html>
+| 描述                 | 重要性                         |
+| ---------------------- | -------------------------------- |
+| **通信协调**​ | 管理TP组内的进程间通信         | 关键 |
+| **结果收集**​ | 收集TP组内所有worker的计算结果 | 核心 |
+| **梯度同步**​ | 训练时协调梯度同步（如使用TP） | 训练时关键 |
+| **资源管理**​ | 管理组内共享资源（如内存）     | 重要 |
+| **故障处理**​ | 监控组内worker健康状态         | 容错必需 |
 
 
 
