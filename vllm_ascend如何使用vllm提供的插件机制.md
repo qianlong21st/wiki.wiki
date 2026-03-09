@@ -23,9 +23,8 @@ Python 的 importlib.metadata模块（Python 3.8+）或 pkg_resources模块（�
 返回结构化的 EntryPoint对象
 支持按组（group）过滤和按名称查找
 # vllm_ascend中扩展的插件
-查看vllm-ascend的按照包中的entry_points.txt可以发现其支持如下插件
+查看vllm-ascend的按照包中的entry_points.txt可以发现其支持如下插件cat entry_points.txt
 ```
-entry_points.txt
 [vllm.general_plugins]
 ascend_enhanced_model = vllm_ascend:register_model
 ascend_kv_connector = vllm_ascend:register_connector
@@ -33,6 +32,86 @@ ascend_kv_connector = vllm_ascend:register_connector
 [vllm.platform_plugins]
 ascend = vllm_ascend:register
 ```
+而vllm本身的安装包中仅包含consonle主脚本和vllm.general_plugins
+```
+[console_scripts]
+vllm = vllm.entrypoints.cli.main:main
+
+[vllm.general_plugins]
+lora_filesystem_resolver = vllm.plugins.lora_resolvers.filesystem_resolver:register_filesystem_resolver
+```
+至于vllm.platform_plugins主要支持对外扩展，同时其默认支持的直接实现在了内置函数中。
+具体如下builtin_platform_plugins中内置支持了TPU、CUDA、XPU、CPU等的支持
+```
+builtin_platform_plugins = {
+    "tpu": tpu_platform_plugin,
+    "cuda": cuda_platform_plugin,
+    "rocm": rocm_platform_plugin,
+    "xpu": xpu_platform_plugin,
+    "cpu": cpu_platform_plugin,
+}
+```
+vllm中一共支持下述general_plugins、io_processor_plugins、platform_plugins、stat_logger_plugins四种插件类型，其中io_processor_plugins尽在v0版本架构中使用。
+```
+DEFAULT_PLUGINS_GROUP = "vllm.general_plugins"
+# IO processor plugins group will be loaded in process0 only
+IO_PROCESSOR_PLUGINS_GROUP = "vllm.io_processor_plugins"
+# Platform plugins group will be loaded in all processes when
+# `vllm.platforms.current_platform` is called and the value not initialized,
+PLATFORM_PLUGINS_GROUP = "vllm.platform_plugins"
+# Stat logger plugins group will be loaded in process0 only when serve vLLM with
+# async mode.
+STAT_LOGGER_PLUGINS_GROUP = "vllm.stat_logger_plugins"
+
+
+def resolve_current_platform_cls_qualname() -> str:
+    platform_plugins = load_plugins_by_group(PLATFORM_PLUGINS_GROUP)
+
+def load_general_plugins():
+    """WARNING: plugins can be loaded for multiple times in different
+    processes. They should be designed in a way that they can be loaded
+    multiple times without causing issues.
+    """
+    global plugins_loaded
+    if plugins_loaded:
+        return
+    plugins_loaded = True
+
+    plugins = load_plugins_by_group(group=DEFAULT_PLUGINS_GROUP)
+    # general plugins, we only need to execute the loaded functions
+    for func in plugins.values():
+        func()
+
+
+def get_io_processor(
+    vllm_config: VllmConfig, plugin_from_init: str | None = None
+) -> IOProcessor | None:
+
+    # Load all installed plugin in the group
+    multimodal_data_processor_plugins = load_plugins_by_group(
+        IO_PROCESSOR_PLUGINS_GROUP
+    )
+
+
+def load_stat_logger_plugin_factories() -> list[StatLoggerFactory]:
+    factories: list[StatLoggerFactory] = []
+
+    for name, plugin_class in load_plugins_by_group(STAT_LOGGER_PLUGINS_GROUP).items():
+        if not isinstance(plugin_class, type) or not issubclass(
+            plugin_class, StatLoggerBase
+        ):
+            raise TypeError(
+                f"Stat logger plugin {name!r} must be a subclass of "
+                f"StatLoggerBase (got {plugin_class!r})."
+            )
+
+        factories.append(plugin_class)
+
+    return factories
+```
+
+
+
 
 
 
