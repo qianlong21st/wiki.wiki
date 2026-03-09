@@ -109,6 +109,88 @@ def load_stat_logger_plugin_factories() -> list[StatLoggerFactory]:
 
     return factories
 ```
+# vllm中模型注册
+模型被vllm分成了如下几个类别
+```
+_VLLM_MODELS = {
+    **_TEXT_GENERATION_MODELS,
+    **_EMBEDDING_MODELS,
+    **_CROSS_ENCODER_MODELS,
+    **_MULTIMODAL_MODELS,
+    **_SPECULATIVE_DECODING_MODELS,
+    **_TRANSFORMERS_SUPPORTED_MODELS,
+    **_TRANSFORMERS_BACKEND_MODELS,
+}
+```
+其中每个类别中又指定了该模型的文件和具体的类:
+```
+_TEXT_GENERATION_MODELS = {
+    # [Decoder-only]
+    "AfmoeForCausalLM": ("afmoe", "AfmoeForCausalLM"),
+    "ApertusForCausalLM": ("apertus", "ApertusForCausalLM"),
+```
+下述代码用于将vllm默认支持的模型注册到_ModelRegistry类中的models字典中
+```
+ModelRegistry = _ModelRegistry(
+    {
+        model_arch: _LazyRegisteredModel(
+            module_name=f"vllm.model_executor.models.{mod_relname}",
+            class_name=cls_name,
+        )
+        for model_arch, (mod_relname, cls_name) in _VLLM_MODELS.items()
+    }
+)
+```
+vllm-ascend代码中实现了如下插件：
+```
+def register():
+    """Register the NPU platform."""
+
+    return "vllm_ascend.platform.NPUPlatform"
+
+
+def register_model():
+
+    from .models import register_model
+    register_model()
+
+
+def register_connector():
+    from vllm_ascend.distributed import register_connector
+    register_connector()
+```
+这些插件在setup.py中被注册为可被vllm调用的插件
+```
+    entry_points={
+        "vllm.platform_plugins": ["ascend = vllm_ascend:register"],
+        "vllm.general_plugins": [
+            "ascend_enhanced_model = vllm_ascend:register_model",
+            "ascend_kv_connector = vllm_ascend:register_connector"
+        ],
+    },
+```
+比如vllm.general_plugins插件在vllm中是被load_general_plugins加载，具体如下：
+```
+def load_general_plugins():
+    """WARNING: plugins can be loaded for multiple times in different
+    processes. They should be designed in a way that they can be loaded
+    multiple times without causing issues.
+    """
+    global plugins_loaded
+    if plugins_loaded:
+        return
+    plugins_loaded = True
+
+    plugins = load_plugins_by_group(group=DEFAULT_PLUGINS_GROUP)
+    # general plugins, we only need to execute the loaded functions
+    for func in plugins.values():
+        func()
+```
+其初始化的逻辑为：
+
+
+
+
 
 
 
