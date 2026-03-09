@@ -7,6 +7,7 @@ Python 的 entry_points机制是 setuptools​ 提供的一个包元数据功能
 entry_points信息存储在 entry_points.txt文件中
 这个文件是纯文本格式，包含插件组和对应入口点的定义
 2. 文件结构示例
+```
 [console_scripts]
 vllm = vllm.cli.main:cli
 
@@ -14,6 +15,7 @@ vllm = vllm.cli.main:cli
 cuda = vllm.accelerator.cuda:get_accelerator
 ascend = vllm_ascend:register
 xpu = vllm_xpu:get_accelerator
+```
 3. 运行时发现机制
 Python 的 importlib.metadata模块（Python 3.8+）或 pkg_resources模块（旧版本）可以：
 扫描所有已安装包的元数据
