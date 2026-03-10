@@ -15,6 +15,7 @@ Executor负责把请求broadcast到各个workers上
 
 相比于V0，V1这种架构设计的优势在于：在V0中，worker0既要负责调度和数据分发、又要负责实际的推理计算。如此一来，各个workers间存在负载不均的问题，而worker0将成为性能的瓶颈。而V1通过拆分【调度】和【计算】过程解决了这个问题。
 
+# 2 内部架构
 现在我们已经通过vllm官方的示例图，初步了解了V1下Executor-Workers的架构，现在我们扩展这张架构图，来看更多的细节，为了画图简明，这里我们只展示了其中1个worker，没有画出全部workers：
 
 <img width="936" height="931" alt="image" src="https://github.com/user-attachments/assets/9af510e5-3447-459b-9327-3db318821b1e" />
@@ -54,8 +55,8 @@ Executor负责把请求broadcast到各个workers上
 
 * Executor和Worker分属不同的进程，这里依然采用ZMQ sockets做进程间的通信。
 * 这里其实创建了多个不同socket（为了表达简便，我统一画成ZMQ sockets），每个socket会用于不同内容的通信，例如：
-> ready_socket：worker进程向Executor发送ready信号 + worker_broadcast_mq_handler
-> local_socket：正如前文所说，除了使用上述的2个队列做Executor->Worker间的输入输出通信外，我们还会直接使用local_socket做输入输出通信。前者用于单机内快速通信较小的数据（<=10MB），后者用于通信大数据(>10MB)。我们会在后文细说这一点。
+> * ready_socket：worker进程向Executor发送ready信号 + worker_broadcast_mq_handler
+> * local_socket：正如前文所说，除了使用上述的2个队列做Executor->Worker间的输入输出通信外，我们还会直接使用local_socket做输入输出通信。前者用于单机内快速通信较小的数据（<=10MB），后者用于通信大数据(>10MB)。我们会在后文细说这一点。
 > 等等
 
 
@@ -64,26 +65,23 @@ Executor负责把请求broadcast到各个workers上
 
 到此为止，我们简单总结一下在Executor->Workers的初始化环节都做了什么事：
 
-首先，按照上图所示，创建了Executor->Workers架构，特别注意上述2个输入输出队列的初始化和连接。
-对于每个Worker，我们通过init_device()，将它绑到指定的卡上，并对它做分布式环境初始化（即制定它的分布式通信group）
-对于每个worker，我们通过load_model()，当ModelRunner实际去加载这个worker所要的模型分片
-在每个worker上启动run_busy_loop()，让worker持续不断地运转起来。
+* 首先，按照上图所示，创建了Executor->Workers架构，特别注意上述2个输入输出队列的初始化和连接。
+* 对于每个Worker，我们通过init_device()，将它绑到指定的卡上，并对它做分布式环境初始化（即制定它的分布式通信group）
+* 对于每个worker，我们通过load_model()，当ModelRunner实际去加载这个worker所要的模型分片
+* 在每个worker上启动run_busy_loop()，让worker持续不断地运转起来。
 更多的细节，请大家自行阅读源码。
-
 
 接下来，我们着重来讨论这rpc_broadcast_mq和worker_response_mq这两个输入输出队列。
 
-
-
-三、Executor与Worker间的数据传输机制
+# 3 Executor与Worker间的数据传输机制
 我们先快速回顾一下上文的内容：
-（1）在我们的例子中，Executor的具体类型是MultiprocExecutor，它一般适用于单机多卡推理。
-（2）Executor和Worker分属不同的进程，Executor需要把输入数据broadcast到Worker上，Worker需要把推理的输出结果返回给Executor。
-（3）对于小数据(<=10MB)，vllm使用rpc_broadcast_mq和worker_response_mq来做数据传输，这两个队列的本质是[ShmRingBuffer](https://zhida.zhihu.com/search?content_id=257161760&content_type=Article&match_order=1&q=ShmRingBuffer&zd_token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ6aGlkYV9zZXJ2ZXIiLCJleHAiOjE3NzMyODEwNTksInEiOiJTaG1SaW5nQnVmZmVyIiwiemhpZGFfc291cmNlIjoiZW50aXR5IiwiY29udGVudF9pZCI6MjU3MTYxNzYwLCJjb250ZW50X3R5cGUiOiJBcnRpY2xlIiwibWF0Y2hfb3JkZXIiOjEsInpkX3Rva2VuIjpudWxsfQ.RODqp6gVNM0GztJbnDini_fJBVjGH0vQ6n0zAiDQTJE&zhida_source=entity)(环形共享缓存)，其中Shm即我们熟知的shared_memory，而ring是使用环形的方式往shm中读写数据（看不懂也没关系，我们马上来说细节）。
-（4）对于大数据(>10MB)，vllm使用zmq socket来做数据传输。
+* （1）在我们的例子中，Executor的具体类型是MultiprocExecutor，它一般适用于单机多卡推理。
+* （2）Executor和Worker分属不同的进程，Executor需要把输入数据broadcast到Worker上，Worker需要把推理的输出结果返回给Executor。
+* （3）对于小数据(<=10MB)，vllm使用rpc_broadcast_mq和worker_response_mq来做数据传输，这两个队列的本质是[ShmRingBuffer](https://zhida.zhihu.com/search?content_id=257161760&content_type=Article&match_order=1&q=ShmRingBuffer&zd_token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ6aGlkYV9zZXJ2ZXIiLCJleHAiOjE3NzMyODEwNTksInEiOiJTaG1SaW5nQnVmZmVyIiwiemhpZGFfc291cmNlIjoiZW50aXR5IiwiY29udGVudF9pZCI6MjU3MTYxNzYwLCJjb250ZW50X3R5cGUiOiJBcnRpY2xlIiwibWF0Y2hfb3JkZXIiOjEsInpkX3Rva2VuIjpudWxsfQ.RODqp6gVNM0GztJbnDini_fJBVjGH0vQ6n0zAiDQTJE&zhida_source=entity)(环形共享缓存)，其中Shm即我们熟知的shared_memory，而ring是使用环形的方式往shm中读写数据（看不懂也没关系，我们马上来说细节）。
+* （4）对于大数据(>10MB)，vllm使用zmq socket来做数据传输。
 
 
-为什么要设计2种不同的进程间通信机制，来分别处理【小数据】和【大数据】呢？这里简单说几个我能想到的原因：
+**为什么要设计2种不同的进程间通信机制，来分别处理【小数据】和【大数据】呢？这里简单说几个我能想到的原因：**
 （1）首先，通过shm的方式读写数据时，不同的进程都从同一块共享内存(shm)上直接读取，这样数据不需要从一个进程的地址空间复制到另一个进程的的地址空间，也就是可以实现数据的“零拷贝访问”
 （2）其次，通过shm的方式读写数据时，可以避免网络协议栈和复制数据的开销，可以实现更高效、更快的数据访问。
 （3）那么，既然shm这么好，为什么只让【小数据】使用它，而让【大数据】走zmq socket呢？这是因为shm是一块固定的内存大小，一旦预分配好，就不能被改变了。在实际使用场景中，可能需要传输的数据量本身就不大，只是会偶发出现一些【大数据】传输的情况，因此我们没必要预留更大的shm空间，来应对这些只是偶发情况，这样会造成内存的浪费。所以我们额外使用zmq socket来处理这些偶发情况。
@@ -96,14 +94,14 @@ Executor负责把请求broadcast到各个workers上
 
 假设我们现在只使用tp，即一个Executor下有若干tp workers，那么：
 
-Scheduler生成单次调度的结果，将这些结果传递给Executor，我们称单次调度的结果为一个chunk
-Executor拿到单次调度的结果，写入rpc_broadcast_mq（本质是ShmRingBuffer）中
-这些tp workers都需要从rpc_broadcast_mq读取这个chunk（每个tp worker的输入是相同的）
-各个tp workers执行推理，并将推理结果写入各自维护的worker_broadcast_mq（本质是ShmRingBuffer）中。
-Scheduler继续生成单次调度结果(chunk)，重复以上步骤。
-不难发现，对于一个chunk，我们总有1个writer，和1个或若干个readers，例如：
-rpc_broadcast_mq的chunk中，writer = Executor，readers = tp workers
-worker_broadcast_mq的chunk中，writer = 某个tp worker，reader = Executor
+* Scheduler生成单次调度的结果，将这些结果传递给Executor，我们称单次调度的结果为一个chunk
+* Executor拿到单次调度的结果，写入rpc_broadcast_mq（本质是ShmRingBuffer）中
+* 这些tp workers都需要从rpc_broadcast_mq读取这个chunk（每个tp worker的输入是相同的）
+* 各个tp workers执行推理，并将推理结果写入各自维护的worker_broadcast_mq（本质是ShmRingBuffer）中。
+* Scheduler继续生成单次调度结果(chunk)，重复以上步骤。
+* 不难发现，对于一个chunk，我们总有1个writer，和1个或若干个readers，例如：
+> * rpc_broadcast_mq的chunk中，writer = Executor，readers = tp workers
+> * worker_broadcast_mq的chunk中，writer = 某个tp worker，reader = Executor
 
 
 
@@ -117,6 +115,67 @@ Scheduler在做一轮又一轮的调度，产出一个又一个的chunk，那么
 
 
 有了以上这个形象的理解，现在我们再回过头来看vllm代码中的这部分注释，就不难读懂了，而关于代码的更多细节，请大家自行阅读源码：
+```python
+class ShmRingBuffer:
+    def __init__(
+        self,
+        n_reader: int,
+        max_chunk_bytes: int,
+        max_chunks: int,
+        name: str | None = None,
+    ):
+        """
+        A shared memory ring buffer implementation for broadcast communication.
+        Essentially, it is a queue where only one will `enqueue` and multiple
+        will `dequeue`. The max size of each item, together with the max number
+        of items that can be stored in the buffer are known in advance.
+        In this case, we don't need to synchronize the access to
+         the buffer.
+
+        Buffer memory layout:
+                  data                                 metadata
+                    |                                      |
+                    | (current_idx)                        | (current_idx)
+                    v                                      v
+        +-------------------------------+----------------------------------------+
+        | chunk0 | chunk1 | ... | chunk | metadata0 | metadata1 | ... | metadata |
+        +-------------------------------+----------------------------------------+
+        | max_chunks x max_chunk_bytes  | max_chunks x (1 + n_reader) bytes      |
+
+        metadata memory layout: each byte is a flag, the first byte is the written
+        flag, and the rest are reader flags. The flags are set to 0 by default.
+        +--------------+--------------+--------------+-----+--------------+
+        | written_flag | reader0_flag | reader1_flag | ... | readerN_flag |
+        +--------------+--------------+--------------+-----+--------------+
+
+        The state of metadata is as follows:
+
+        (case 1) 0???...???: the block is not written yet, cannot read, can write
+        (case 2) 1000...000: the block is just written, can read, cannot write
+        (case 3) 1???...???: the block is written and read by some readers, can read if not read, cannot write
+        (case 4) 1111...111: the block is written and read by all readers, cannot read, can write
+
+        State transition for readers:
+
+        When a reader finds a block that it can read (case 2 or 3), it can yield the block for caller to read.
+        Only after the caller finishes reading the block, the reader can mark the block as read.
+        Readers only mark the block as read (from 0 to 1), the writer marks the block as ready to read (from 1 to 0).
+
+        State transition for writer:
+
+        When the writer writes to a block (case 1 or 4), it first resets the written flag to 0, converting either case
+        to case 1. Then it can yield the block for caller to write. After the caller finishes writing the block, the writer
+        can reset the reader flags to 0, and mark the block as written (from 0 to 1).
+        NOTE: the order is important here, first reset the reader flags (so that we are still in case 1), then mark the block as written. The state transition is atomic. If we do it in the reverse order, it will go through case 3 and then back to case 2, and readers might read the intermediate case 3, which is not correct.
+
+        During creation, `name` is None and the buffer is created. We can pass the
+        created object to other processes by pickling it. The other processes will
+        get the name of the shared memory and open it, so that they can access the
+        same shared memory buffer.
+        """
+```
+
+
 
 
 
