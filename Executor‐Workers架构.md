@@ -7,7 +7,8 @@
 * [使用AsyncLLM做异步推理](https://zhuanlan.zhihu.com/p/1916187125931554299)
 # 1 v0和v1架构的区别
 <img width="793" height="663" alt="image" src="https://github.com/user-attachments/assets/22068295-e56b-4ffe-b075-9aab6ee32c9e" />
-Scheduler和Executor都位于EngineCoreProc所在的进程上。如本文第一章offline batching的流程图所示，Scheduler决定单次调度步骤中要送去推理的请求，并将这些请求发送给Executor。
+
+上图右侧描述的v1架构中Scheduler和Executor都位于EngineCoreProc所在的进程上。如本文第一章offline batching的流程图所示，Scheduler决定单次调度步骤中要送去推理的请求，并将这些请求发送给Executor。
 一个Executor下管理着若干workers，每个workers位于独立的进程上，可以理解成一个workers占据着一张卡
 Executor负责把请求broadcast到各个workers上
 各个workers接收到请求，负责执行实际的推理过程，并将推理结果返回给Executor。
