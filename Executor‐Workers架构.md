@@ -1,11 +1,13 @@
-* [整体流程](https://zhuanlan.zhihu.com/p/1900126076279160869)
-* [Executor‐Workers架构整体介绍](https://zhuanlan.zhihu.com/p/1900613601577899465)
-* [kvcache初始化](https://zhuanlan.zhihu.com/p/1900932850829730567)
-* [加载模型权重](https://zhuanlan.zhihu.com/p/1908151478557839879)
-* [调度器策略](https://zhuanlan.zhihu.com/p/1908153627639551302)
-* [KVCacheManager与PrefixCaching](https://zhuanlan.zhihu.com/p/1916181593229334390)
-* [使用AsyncLLM做异步推理](https://zhuanlan.zhihu.com/p/1916187125931554299)
+* [[整体流程](https://zhuanlan.zhihu.com/p/1900126076279160869)](https://zhuanlan.zhihu.com/p/1900126076279160869)
+* [[Executor‐Workers架构整体介绍](https://zhuanlan.zhihu.com/p/1900613601577899465)](https://zhuanlan.zhihu.com/p/1900613601577899465)
+* [[kvcache初始化](https://zhuanlan.zhihu.com/p/1900932850829730567)](https://zhuanlan.zhihu.com/p/1900932850829730567)
+* [[加载模型权重](https://zhuanlan.zhihu.com/p/1908151478557839879)](https://zhuanlan.zhihu.com/p/1908151478557839879)
+* [[调度器策略](https://zhuanlan.zhihu.com/p/1908153627639551302)](https://zhuanlan.zhihu.com/p/1908153627639551302)
+* [[KVCacheManager与PrefixCaching](https://zhuanlan.zhihu.com/p/1916181593229334390)](https://zhuanlan.zhihu.com/p/1916181593229334390)
+* [[使用AsyncLLM做异步推理](https://zhuanlan.zhihu.com/p/1916187125931554299)](https://zhuanlan.zhihu.com/p/1916187125931554299)
+
 # 1 v0和v1架构的区别
+
 <img width="793" height="663" alt="image" src="https://github.com/user-attachments/assets/22068295-e56b-4ffe-b075-9aab6ee32c9e" />
 
 上图右侧描述的v1架构中Scheduler和Executor都位于EngineCoreProc所在的进程上。如本文第一章offline batching的流程图所示，Scheduler决定单次调度步骤中要送去推理的请求，并将这些请求发送给Executor。
@@ -16,6 +18,7 @@ Executor负责把请求broadcast到各个workers上
 相比于V0，V1这种架构设计的优势在于：在V0中，worker0既要负责调度和数据分发、又要负责实际的推理计算。如此一来，各个workers间存在负载不均的问题，而worker0将成为性能的瓶颈。而V1通过拆分【调度】和【计算】过程解决了这个问题。
 
 # 2 内部架构
+
 现在我们已经通过vllm官方的示例图，初步了解了V1下Executor-Workers的架构，现在我们扩展这张架构图，来看更多的细节，为了画图简明，这里我们只展示了其中1个worker，没有画出全部workers：
 
 <img width="936" height="931" alt="image" src="https://github.com/user-attachments/assets/9af510e5-3447-459b-9327-3db318821b1e" />
@@ -43,8 +46,10 @@ Executor负责把请求broadcast到各个workers上
 
 * WorkerWrapper，每个Worker实例都有属于自己的WorkerWrapper。你可以将它形象理解成是一个worker的manager，它负责管控一个worker的生命周期（创建->销毁）、所占资源、扩展功能（例如在rlhf场景下的一些功能）等等。
 * Worker，真正的Worker实例，它上面维护着两个重要队列：
+
 > * rpc_broadcast_mq：正如3中所说，单个worker通过rpc_broadcast_mq_handler这个句柄，连接上了Executor的rpc_broadcast_mq队列，这样它就能从这个队列中读取(method, data)数据。注意，这里说的是【连接】而不是创建，为了强调这一点，图中单worker上的该队列用虚线表示。
 > * worker_response_mq：单个worker【创建】的、用于存放这个worker上推理输出结果的队列。同样也会产出worker_response_mq_handler这个句柄。后续这个句柄将通过zmq socket传送给Executor，让Executor可以连接上这个队列，这样Executor就可以获得每个worker的输出结果。
+
 * ModelRunner，一个worker实例下维护着一个ModelRunner实例，这个实例上维护着模型权重分片（model weights sharding）、这块卡上的kv_caches、attn_backend等一系列的具体模型信息，它将最终负责模型权重的加载(load_model)，并执行实际的推理过程。
 
 
@@ -52,9 +57,10 @@ Executor负责把请求broadcast到各个workers上
 
 * Executor和Worker分属不同的进程，这里依然采用ZMQ sockets做进程间的通信。
 * 这里其实创建了多个不同socket（为了表达简便，我统一画成ZMQ sockets），每个socket会用于不同内容的通信，例如：
+
 > * ready_socket：worker进程向Executor发送ready信号 + worker_broadcast_mq_handler
 > * local_socket：正如前文所说，除了使用上述的2个队列做Executor->Worker间的输入输出通信外，我们还会直接使用local_socket做输入输出通信。前者用于单机内快速通信较小的数据（<=10MB），后者用于通信大数据(>10MB)。我们会在后文细说这一点。
-> 等等
+>   等等
 
 
 6、worker_busy_loop()：在worker上启动busy loop，持续监听Executor发送的数据、做推理、并将推理结果持续返回给Executor。这样一来，这个worker就无限运转起来了，除非收到用户信号，显式终止掉这个worker，否则这个busy loop不会停止。
@@ -66,19 +72,22 @@ Executor负责把请求broadcast到各个workers上
 * 对于每个Worker，我们通过init_device()，将它绑到指定的卡上，并对它做分布式环境初始化（即制定它的分布式通信group）
 * 对于每个worker，我们通过load_model()，当ModelRunner实际去加载这个worker所要的模型分片
 * 在每个worker上启动run_busy_loop()，让worker持续不断地运转起来。
-更多的细节，请大家自行阅读源码。
+  更多的细节，请大家自行阅读源码。
 
 接下来，我们着重来讨论这rpc_broadcast_mq和worker_response_mq这两个输入输出队列。
 
 # 3 Executor与Worker间的数据传输机制
+
 我们先快速回顾一下上文的内容：
+
 * （1）在我们的例子中，Executor的具体类型是MultiprocExecutor，它一般适用于单机多卡推理。
 * （2）Executor和Worker分属不同的进程，Executor需要把输入数据broadcast到Worker上，Worker需要把推理的输出结果返回给Executor。
-* （3）对于小数据(<=10MB)，vllm使用rpc_broadcast_mq和worker_response_mq来做数据传输，这两个队列的本质是[ShmRingBuffer](https://zhida.zhihu.com/search?content_id=257161760&content_type=Article&match_order=1&q=ShmRingBuffer&zd_token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ6aGlkYV9zZXJ2ZXIiLCJleHAiOjE3NzMyODEwNTksInEiOiJTaG1SaW5nQnVmZmVyIiwiemhpZGFfc291cmNlIjoiZW50aXR5IiwiY29udGVudF9pZCI6MjU3MTYxNzYwLCJjb250ZW50X3R5cGUiOiJBcnRpY2xlIiwibWF0Y2hfb3JkZXIiOjEsInpkX3Rva2VuIjpudWxsfQ.RODqp6gVNM0GztJbnDini_fJBVjGH0vQ6n0zAiDQTJE&zhida_source=entity)(环形共享缓存)，其中Shm即我们熟知的shared_memory，而ring是使用环形的方式往shm中读写数据（看不懂也没关系，我们马上来说细节）。
+* （3）对于小数据(<=10MB)，vllm使用rpc_broadcast_mq和worker_response_mq来做数据传输，这两个队列的本质是[[ShmRingBuffer](https://zhida.zhihu.com/search?content_id=257161760&content_type=Article&match_order=1&q=ShmRingBuffer&zd_token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ6aGlkYV9zZXJ2ZXIiLCJleHAiOjE3NzMyODEwNTksInEiOiJTaG1SaW5nQnVmZmVyIiwiemhpZGFfc291cmNlIjoiZW50aXR5IiwiY29udGVudF9pZCI6MjU3MTYxNzYwLCJjb250ZW50X3R5cGUiOiJBcnRpY2xlIiwibWF0Y2hfb3JkZXIiOjEsInpkX3Rva2VuIjpudWxsfQ.RODqp6gVNM0GztJbnDini_fJBVjGH0vQ6n0zAiDQTJE&zhida_source=entity)](https://zhida.zhihu.com/search?content_id=257161760&content_type=Article&match_order=1&q=ShmRingBuffer&zd_token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ6aGlkYV9zZXJ2ZXIiLCJleHAiOjE3NzMyODEwNTksInEiOiJTaG1SaW5nQnVmZmVyIiwiemhpZGFfc291cmNlIjoiZW50aXR5IiwiY29udGVudF9pZCI6MjU3MTYxNzYwLCJjb250ZW50X3R5cGUiOiJBcnRpY2xlIiwibWF0Y2hfb3JkZXIiOjEsInpkX3Rva2VuIjpudWxsfQ.RODqp6gVNM0GztJbnDini_fJBVjGH0vQ6n0zAiDQTJE&zhida_source=entity)(环形共享缓存)，其中Shm即我们熟知的shared_memory，而ring是使用环形的方式往shm中读写数据（看不懂也没关系，我们马上来说细节）。
 * （4）对于大数据(>24MB)，vllm使用zmq socket来做数据传输。
 
 
-**为什么要设计2种不同的进程间通信机制，来分别处理【小数据】和【大数据】呢？这里简单说几个我能想到的原因：**
+**为什么要设计2种不同的进程间通信机制，来分别处理【小数据】和【大数据】呢？[这里](https://link.zhihu.com/?target=https%3A//github.com/vllm-project/vllm/blob/refs/tags/v0.8.2/vllm/distributed/device_communicators/shm_broadcast.py%23L44)简单说几个我能想到的原因：**
+
 * （1）首先，通过shm的方式读写数据时，不同的进程都从同一块共享内存(shm)上直接读取，这样数据不需要从一个进程的地址空间复制到另一个进程的的地址空间，也就是可以实现数据的“零拷贝访问”
 * （2）其次，通过shm的方式读写数据时，可以避免网络协议栈和复制数据的开销，可以实现更高效、更快的数据访问。
 * （3）那么，既然shm这么好，为什么只让【小数据】使用它，而让【大数据】走zmq socket呢？这是因为shm是一块固定的内存大小，一旦预分配好，就不能被改变了。在实际使用场景中，可能需要传输的数据量本身就不大，只是会偶发出现一些【大数据】传输的情况，因此我们没必要预留更大的shm空间，来应对这些只是偶发情况，这样会造成内存的浪费。所以我们额外使用zmq socket来处理这些偶发情况。
@@ -86,6 +95,7 @@ Executor负责把请求broadcast到各个workers上
 
 
 ## 3.1 ShmRingBuffer（共享环形缓存）
+
 我们先来看小数据传输的实现机制，相关代码参见[这里](https://link.zhihu.com/?target=https%3A//github.com/vllm-project/vllm/blob/refs/tags/v0.8.2/vllm/distributed/device_communicators/shm_broadcast.py%23L44)
 
 
@@ -97,6 +107,7 @@ Executor负责把请求broadcast到各个workers上
 * 各个tp workers执行推理，并将推理结果写入各自维护的worker_broadcast_mq（本质是ShmRingBuffer）中。
 * Scheduler继续生成单次调度结果(chunk)，重复以上步骤。
 * 不难发现，对于一个chunk，我们总有1个writer，和1个或若干个readers，例如：
+
 > * rpc_broadcast_mq的chunk中，writer = Executor，readers = tp workers
 > * worker_broadcast_mq的chunk中，writer = 某个tp worker，reader = Executor
 
@@ -112,6 +123,7 @@ Scheduler在做一轮又一轮的调度，产出一个又一个的chunk，那么
 
 
 有了以上这个形象的理解，现在我们再回过头来看vllm代码中的这部分注释，就不难读懂了，而关于代码的更多细节，请大家自行阅读源码：
+
 ```python
 class ShmRingBuffer:
     def __init__(
@@ -173,25 +185,33 @@ class ShmRingBuffer:
 ```
 
 ## 3.2 zmq socket
+
 正如前文所说，在Executor和Worker间做大数据(>24MB)的传输时，可以使用zmq socket，这块就是传统的zmq socket构建流程了，没有太多可说的。这里我们想结合worker.worker_busy_loop()（也就是一个worker持续读取输入、进行推理、写入输出）的过程，来具体看一下shm和zmq socket是如何配合运作的。
 
 ## 3.3 MessageQueue.enqueue
+
 要入队的MessageQueue下面关联着本地的readers和远端的readers，要入队的数据会广播到本地的readers和远端的readers
+
 * 本地readers中的数据，如果小于24MB则使用共享内存；本地readers中的数据如果大于24MB则使用本地的socket进行通信传输
 * 远端readers中的数据，直接使用rpc进行发送。
+
 > * worker中的远端reader使用的是zmq的sub模式
+>
 > * MultiprocExecutor中的rpc_broadcast_mq采用的pub模式
+>
 > * MessageQueue构造函数中remote_reader创建逻辑如下，使用了pub模式
-     ```
-        if n_remote_reader > 0:
-            # for remote readers, we will:
-            # create a publish-subscribe socket to communicate large data
-            if not connect_ip:
-                connect_ip = get_ip()
-            self.remote_socket = context.socket(XPUB)
-            self.remote_socket.setsockopt(XPUB_VERBOSE, True)
-            remote_subscribe_port = get_open_port()
-      ```
+>
+>   ```
+>      if n_remote_reader > 0:
+>          # for remote readers, we will:
+>          # create a publish-subscribe socket to communicate large data
+>          if not connect_ip:
+>              connect_ip = get_ip()
+>          self.remote_socket = context.socket(XPUB)
+>          self.remote_socket.setsockopt(XPUB_VERBOSE, True)
+>          remote_subscribe_port = get_open_port()
+>   ```
+
 ```python
 def enqueue(self, obj, timeout: float | None = None):
         """Write to message queue with optional timeout (in seconds)"""
@@ -236,15 +256,63 @@ def enqueue(self, obj, timeout: float | None = None):
         if self.n_remote_reader > 0:
             self.remote_socket.send_multipart(all_buffers, copy=False)
 ```
-## 3.4 async_threading
+
+## 3.4 worker工作主循环
+
+worker_busy_loop()入口在[[这里](https://link.zhihu.com/?target=https%3A//github.com/vllm-project/vllm/blob/refs/tags/v0.8.2/vllm/v1/executor/multiproc_executor.py%23L362)](https://link.zhihu.com/?target=https%3A//github.com/vllm-project/vllm/blob/refs/tags/v0.8.2/vllm/v1/executor/multiproc_executor.py%23L362)
+
+```python
+    def worker_busy_loop(self, cancel: threading.Event | None = None):
+        """Main busy loop for Multiprocessing Workers"""
+        assert self.rpc_broadcast_mq is not None
+        while True:
+            method, args, kwargs, output_rank = self.rpc_broadcast_mq.dequeue(
+                cancel=cancel, indefinite=True
+            )
+            try:
+                if isinstance(method, str):
+                    func = getattr(self.worker, method)
+                elif isinstance(method, bytes):
+                    func = partial(cloudpickle.loads(method), self.worker)
+
+                output = func(*args, **kwargs)  # 所有worker都执行计算
+            except Exception as e:
+                # Notes have been introduced in python 3.11
+                if hasattr(e, "add_note"):
+                    e.add_note(traceback.format_exc())
+                logger.exception("WorkerProc hit an exception.")
+                # exception might not be serializable, so we convert it to
+                # string, only for logging purpose.
+                if output_rank is None or self.rank == output_rank:
+                    self.handle_output(e)
+                continue
+			
+            if output_rank is None or self.rank == output_rank:  # 只有指定worker返回结果
+                self.handle_output(output)
+```
+
+上述代码中所有的worker都会执行计算`output = func(*args, **kwargs) `，而只有指定的output_rank worker才会将计算的结果返回回去。对于未返回结果的worker其计算也是有意义的，因为计算过程中会更新重要状态：
+
+- **KV缓存更新**: 每个worker都需要更新自己的KV缓存部分
+- **内部状态**: 模型内部状态、激活值等需要更新
+- **通信准备**: 为下一轮通信准备数据
+
+比如在TP并行的场景中，所有worker都必须参与集体计算（如矩阵乘法），即使只有rank 0返回最终结果。每个worker计算其负责的张量分片。
+
+
+
+## 3.5 async_threading
+
 <img width="904" height="811" alt="image" src="https://github.com/user-attachments/assets/d0526e2c-245f-4cca-9664-731c7d189e7c" />
 vLLM中的async scheduling和async_output_busy_loop机制用于优化worker输出处理，避免GPU利用间隙。
 
 当启用async scheduling时，worker进程使用独立的线程处理输出，实现模型执行与输出处理的并行化。
 
 调用流程
+
 1. 异步调度初始化
-在WorkerProc初始化时，如果启用了async scheduling，会创建异步输出队列和后台线程 multiproc_executor.py:574-582 ：
+   在WorkerProc初始化时，如果启用了async scheduling，会创建异步输出队列和后台线程 multiproc_executor.py:574-582 ：
+
 ```python
 if self.use_async_scheduling:  
     self.async_output_queue: queue.Queue = queue.Queue()  
@@ -255,13 +323,16 @@ if self.use_async_scheduling:
     )  
     self.async_output_copy_thread.start()
 ```
+
 2. 输出处理路由
-handle_output方法根据use_async_scheduling标志决定输出处理方式 multiproc_executor.py:846-854 ：
+   handle_output方法根据use_async_scheduling标志决定输出处理方式 multiproc_executor.py:846-854 ：
+
 * 异步模式: 将输出放入async_output_queue队列，由后台线程处理
 * 同步模式: 直接调用enqueue_output将输出放入响应消息队列
 
 3. 异步输出忙循环
-async_output_busy_loop是后台线程的入口点，持续从队列获取输出并处理 multiproc_executor.py:856-860 ：
+   async_output_busy_loop是后台线程的入口点，持续从队列获取输出并处理 multiproc_executor.py:856-860 ：
+
 ```
 def async_output_busy_loop(self):  
     """Entrypoint for the thread which handles outputs asynchronously."""  
@@ -269,39 +340,9 @@ def async_output_busy_loop(self):
         output = self.async_output_queue.get()  
         self.enqueue_output(output)
 ```
+
 设计优势：
+
 * 并行处理: 模型执行与输出处理并行进行，减少GPU空闲时间
 * 解耦: 输出处理不会阻塞模型推理循环
 * 灵活性: 可根据硬件和模型特性动态启用/禁用
-
-
-
-worker_busy_loop()入口在[这里](https://link.zhihu.com/?target=https%3A//github.com/vllm-project/vllm/blob/refs/tags/v0.8.2/vllm/v1/executor/multiproc_executor.py%23L362)
-
-
-
-从代码中我们发现一件有趣的事：这里好像只从shm上读取数据，并没有通过zmq socket呀！不要紧，我们现在深入rpc_broadcast_mq.dequeue()中一探究竟。
-
-
-rpc_broadcast_mq.dequeue()实现在[这里](https://link.zhihu.com/?target=https%3A//github.com/vllm-project/vllm/blob/refs/tags/v0.8.2/vllm/distributed/device_communicators/shm_broadcast.py%23L462)：
-
-
-
-整体上说：
-
-当一个chunk过来时，我们会先检查它的大小：
-如果<=10MB，则装入shm对应的柜子中
-如果 > 10MB，则先在shm对应的柜子中记上一笔(buf[0]==1)，然后再通过zmq sokcet去send这份数据
-以上过程不在所提供的代码截图中，需要大家自行找相关代码阅读
-接着，我们会根据这个柜子的标志buf[0]是否为1，来检测对应的chunk是装在柜子里，还是通过zmq socket发送了。如果是前者，那么直接从shm读；如果是后者，那么就通过zmq socket做receive。
-最后，如果当前chunk是大数据，虽然它不会装在对应的柜子里，但我们也会认为这个柜子已经被使用过。这样后一个chunk来的时候，它不会使用当前的柜子，而是使用下一个可用的柜子。
-
-
-你可能会发现，在上述dequeue的代码中，存在2种zmq socket：local_socket和remote_socket，前者用于单机内的通信（writer和readers在一台node内），后者用于多机间的通信（writer和readers不在一台内）。由于我们当前都是以MultiprocExecutor这种单机场景为例的，所以我们提到的zmq socket都是指local_socket。
-
-
-好，关于Executor->Worker架构的介绍就到这里了，大家可以配合本文，自行阅读源码，获取更多细节。在这个系列后面的文章中，我们还会看到更多Executor-> Worker配合运行的更多例子。
-
-
-
-
