@@ -27,13 +27,7 @@ TP并行：
 由前述描述的TP并行可知，driver_wroker主要负责拆分到所有TP上的GPU之间的通信。至于分割了多少个TP则，由其余的DP、PP、TP组合而得到。
 其中word_size = DP * PP * TP.
 
-```python
-# 核心分组公式
-tensor_parallel_size = vllm_config.parallel_config.tensor_parallel_size
-tp_group_size = tensor_parallel_size
-num_tp_groups = world_size // tensor_parallel_size
-```
-假设有8个worker进程（rank 0-7），TP=4：
+假设有8个worker进程（word_size=8，共计8张卡，rank 0-7），TP=4：
 ```
 进程排名(rank): 0  1  2  3  4  5  6  7
 TP组0:         [0, 1, 2, 3]  # 包含rank0-3
