@@ -245,7 +245,7 @@ vLLM中的async scheduling和async_output_busy_loop机制用于优化worker输�
 调用流程
 1. 异步调度初始化
 在WorkerProc初始化时，如果启用了async scheduling，会创建异步输出队列和后台线程 multiproc_executor.py:574-582 ：
-
+```python
 if self.use_async_scheduling:  
     self.async_output_queue: queue.Queue = queue.Queue()  
     self.async_output_copy_thread = Thread(  
@@ -254,6 +254,7 @@ if self.use_async_scheduling:
         name="WorkerAsyncOutputCopy",  
     )  
     self.async_output_copy_thread.start()
+```
 2. 输出处理路由
 handle_output方法根据use_async_scheduling标志决定输出处理方式 multiproc_executor.py:846-854 ：
 * 异步模式: 将输出放入async_output_queue队列，由后台线程处理
@@ -261,13 +262,13 @@ handle_output方法根据use_async_scheduling标志决定输出处理方式 mult
 
 3. 异步输出忙循环
 async_output_busy_loop是后台线程的入口点，持续从队列获取输出并处理 multiproc_executor.py:856-860 ：
-
+```
 def async_output_busy_loop(self):  
     """Entrypoint for the thread which handles outputs asynchronously."""  
     while True:  
         output = self.async_output_queue.get()  
         self.enqueue_output(output)
-
+```
 设计优势：
 * 并行处理: 模型执行与输出处理并行进行，减少GPU空闲时间
 * 解耦: 输出处理不会阻塞模型推理循环
