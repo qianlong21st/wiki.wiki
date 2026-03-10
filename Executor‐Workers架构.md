@@ -184,7 +184,7 @@ class ShmRingBuffer:
 * 远端readers中的数据，直接使用rpc进行发送。
 > * worker中的远端reader使用的是zmq的sub模式
 > * MultiprocExecutor中的rpc_broadcast_mq采用的pub模式
-> *
+> * MessageQueue构造函数中remote_reader创建逻辑如下，使用了pub模式
      ```
         if n_remote_reader > 0:
             # for remote readers, we will:
