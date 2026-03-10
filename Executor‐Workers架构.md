@@ -16,6 +16,8 @@ Executor负责把请求broadcast到各个workers上
 相比于V0，V1这种架构设计的优势在于：在V0中，worker0既要负责调度和数据分发、又要负责实际的推理计算。如此一来，各个workers间存在负载不均的问题，而worker0将成为性能的瓶颈。而V1通过拆分【调度】和【计算】过程解决了这个问题。
 
 现在我们已经通过vllm官方的示例图，初步了解了V1下Executor-Workers的架构，现在我们扩展这张架构图，来看更多的细节，为了画图简明，这里我们只展示了其中1个worker，没有画出全部workers：
+<img width="2354" height="2314" alt="image" src="https://github.com/user-attachments/assets/dc6b2b9a-26f0-4e1e-913c-6ab2e1befe39" />
+
 
 
 
