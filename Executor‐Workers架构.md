@@ -19,6 +19,7 @@ Executor负责把请求broadcast到各个workers上
 现在我们已经通过vllm官方的示例图，初步了解了V1下Executor-Workers的架构，现在我们扩展这张架构图，来看更多的细节，为了画图简明，这里我们只展示了其中1个worker，没有画出全部workers：
 
 <img width="936" height="931" alt="image" src="https://github.com/user-attachments/assets/9af510e5-3447-459b-9327-3db318821b1e" />
+<img width="904" height="811" alt="image" src="https://github.com/user-attachments/assets/d0526e2c-245f-4cca-9664-731c7d189e7c" />
 
 
 
