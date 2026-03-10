@@ -19,10 +19,6 @@ Executor负责把请求broadcast到各个workers上
 现在我们已经通过vllm官方的示例图，初步了解了V1下Executor-Workers的架构，现在我们扩展这张架构图，来看更多的细节，为了画图简明，这里我们只展示了其中1个worker，没有画出全部workers：
 
 <img width="936" height="931" alt="image" src="https://github.com/user-attachments/assets/9af510e5-3447-459b-9327-3db318821b1e" />
-<img width="904" height="811" alt="image" src="https://github.com/user-attachments/assets/d0526e2c-245f-4cca-9664-731c7d189e7c" />
-
-
-
 
 上图展示的是使用MultiprocExecutor下的架构，如前文所说，该类型的Executor常被用于单机多卡的推理场景，我们按照从上到下，从左到右的顺序来解读上图。
 
@@ -240,6 +236,43 @@ def enqueue(self, obj, timeout: float | None = None):
         if self.n_remote_reader > 0:
             self.remote_socket.send_multipart(all_buffers, copy=False)
 ```
+## 3.4 async_threading
+<img width="904" height="811" alt="image" src="https://github.com/user-attachments/assets/d0526e2c-245f-4cca-9664-731c7d189e7c" />
+vLLM中的async scheduling和async_output_busy_loop机制用于优化worker输出处理，避免GPU利用间隙。
+
+当启用async scheduling时，worker进程使用独立的线程处理输出，实现模型执行与输出处理的并行化。
+
+调用流程
+1. 异步调度初始化
+在WorkerProc初始化时，如果启用了async scheduling，会创建异步输出队列和后台线程 multiproc_executor.py:574-582 ：
+
+if self.use_async_scheduling:  
+    self.async_output_queue: queue.Queue = queue.Queue()  
+    self.async_output_copy_thread = Thread(  
+        target=self.async_output_busy_loop,  
+        daemon=True,  
+        name="WorkerAsyncOutputCopy",  
+    )  
+    self.async_output_copy_thread.start()
+2. 输出处理路由
+handle_output方法根据use_async_scheduling标志决定输出处理方式 multiproc_executor.py:846-854 ：
+* 异步模式: 将输出放入async_output_queue队列，由后台线程处理
+* 同步模式: 直接调用enqueue_output将输出放入响应消息队列
+
+3. 异步输出忙循环
+async_output_busy_loop是后台线程的入口点，持续从队列获取输出并处理 multiproc_executor.py:856-860 ：
+
+def async_output_busy_loop(self):  
+    """Entrypoint for the thread which handles outputs asynchronously."""  
+    while True:  
+        output = self.async_output_queue.get()  
+        self.enqueue_output(output)
+
+设计优势：
+* 并行处理: 模型执行与输出处理并行进行，减少GPU空闲时间
+* 解耦: 输出处理不会阻塞模型推理循环
+* 灵活性: 可根据硬件和模型特性动态启用/禁用
+
 
 
 worker_busy_loop()入口在[这里](https://link.zhihu.com/?target=https%3A//github.com/vllm-project/vllm/blob/refs/tags/v0.8.2/vllm/v1/executor/multiproc_executor.py%23L362)
