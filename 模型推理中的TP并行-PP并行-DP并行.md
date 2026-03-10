@@ -11,7 +11,7 @@ TP并行：
 每个节点处理切分后的子张量。最后，通过集合通信操作（如 All-Gather 或 All-Reduce）来合并结果。
 <img width="707" height="501" alt="image" src="https://github.com/user-attachments/assets/81f28640-ad1f-403d-ac29-87d95bf94e61" />
 
-## 1.1 TP并行及driver_worker
+## 1.1 TP并行
 
 ```python
 # 核心分组公式
