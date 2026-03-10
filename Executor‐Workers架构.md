@@ -78,7 +78,7 @@ Executor负责把请求broadcast到各个workers上
 * （1）在我们的例子中，Executor的具体类型是MultiprocExecutor，它一般适用于单机多卡推理。
 * （2）Executor和Worker分属不同的进程，Executor需要把输入数据broadcast到Worker上，Worker需要把推理的输出结果返回给Executor。
 * （3）对于小数据(<=10MB)，vllm使用rpc_broadcast_mq和worker_response_mq来做数据传输，这两个队列的本质是[ShmRingBuffer](https://zhida.zhihu.com/search?content_id=257161760&content_type=Article&match_order=1&q=ShmRingBuffer&zd_token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ6aGlkYV9zZXJ2ZXIiLCJleHAiOjE3NzMyODEwNTksInEiOiJTaG1SaW5nQnVmZmVyIiwiemhpZGFfc291cmNlIjoiZW50aXR5IiwiY29udGVudF9pZCI6MjU3MTYxNzYwLCJjb250ZW50X3R5cGUiOiJBcnRpY2xlIiwibWF0Y2hfb3JkZXIiOjEsInpkX3Rva2VuIjpudWxsfQ.RODqp6gVNM0GztJbnDini_fJBVjGH0vQ6n0zAiDQTJE&zhida_source=entity)(环形共享缓存)，其中Shm即我们熟知的shared_memory，而ring是使用环形的方式往shm中读写数据（看不懂也没关系，我们马上来说细节）。
-* （4）对于大数据(>10MB)，vllm使用zmq socket来做数据传输。
+* （4）对于大数据(>24MB)，vllm使用zmq socket来做数据传输。
 
 
 **为什么要设计2种不同的进程间通信机制，来分别处理【小数据】和【大数据】呢？这里简单说几个我能想到的原因：**
@@ -184,7 +184,8 @@ class ShmRingBuffer:
 * 远端readers中的数据，直接使用rpc进行发送。
 > * worker中的远端reader使用的是zmq的sub模式
 > * MultiprocExecutor中的rpc_broadcast_mq采用的pub模式
-> * ```
+> *
+     ```
         if n_remote_reader > 0:
             # for remote readers, we will:
             # create a publish-subscribe socket to communicate large data
