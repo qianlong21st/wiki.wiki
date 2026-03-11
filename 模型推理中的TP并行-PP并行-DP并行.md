@@ -1,19 +1,19 @@
 # 1. 模型推理
 [模型推理中的并行策略](https://finance.sina.com.cn/tech/digi/2025-11-29/doc-infzamtv8010291.shtml)
 
-DP并行：
+## 1.1 DP并行：
 通信开销：进行一次All Reduce和梯度更新
 <img width="732" height="443" alt="image" src="https://github.com/user-attachments/assets/6e194e13-f393-4a5c-b79e-bb80c43c5e17" />
 
 
-## 1.1 TP并行
+## 1.2 TP并行
 TP并行：
 张量切分方式分为按行进行切分和按列进行切分，分别对应行并行（Row Parallelism）（权重矩阵按行分割）与列并行（Column Parallelism）（权重矩阵按列分割）。
 <img width="716" height="395" alt="image" src="https://github.com/user-attachments/assets/02ae1e43-18f5-408e-807b-0eaf18d0508b" />
 每个节点处理切分后的子张量。最后，通过集合通信操作（如 All-Gather 或 All-Reduce）来合并结果。
 <img width="707" height="501" alt="image" src="https://github.com/user-attachments/assets/81f28640-ad1f-403d-ac29-87d95bf94e61" />
 
-## 1.2 driver_worker
+## 1.3 TP并行中的driver_worker
 在vLLM的多进程架构中，driver_worker是张量并行（Tensor Parallel, TP）​ 组中的主协调工作进程，它负责协调组内的多个worker并收集/汇总最终结果。
 其计算公式为：`is_driver_worker = rank % tensor_parallel_size == 0`
 | 职责                 | 描述                           | 重要性     |
