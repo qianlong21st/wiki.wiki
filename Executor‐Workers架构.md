@@ -346,3 +346,55 @@ def async_output_busy_loop(self):
 * 并行处理: 模型执行与输出处理并行进行，减少GPU空闲时间
 * 解耦: 输出处理不会阻塞模型推理循环
 * 灵活性: 可根据硬件和模型特性动态启用/禁用
+# 4. ExecutorWithExternalLauncher启动器介绍
+
+ExecutorWithExternalLauncher模式下会拉起多个相同的vllm实例来进行推理，确保调度、输入数据相同时，一定能得到一个固定的输出。进行了冗余备份。 
+
+| 特性         | **vLLM 常规张量并行 (内部多进程)**                           | **ExecutorWithExternalLauncher (外部启动)**                  |
+| ------------ | ------------------------------------------------------------ | ------------------------------------------------------------ |
+| **进程关系** | **协同**：多个进程像团队的各个部门，共同处理**一个**请求，各自负责模型的一部分层或张量。 | **冗余**：多个进程像平行的流水线，每个都**独立**处理**全部**请求，运行完整的模型。 |
+| **通信需求** | **高频率、低延迟**：需要在生成每个 token 的过程中频繁同步激活值、梯度（训练时）等中间状态。 | **低频率、仅初始化**：主要在启动时同步内存等信息，推理过程**无需同步**。 |
+| **输出**     | 整个系统最终只产生**一份**输出。                             | 每个进程都产生一份输出，理论上**多份相同**的输出。           |
+| **目标**     | **加速单个请求的处理**（模型并行），提高吞吐量。             | **提高任务级别的可靠性**，或**适配特定部署环境**。           |
+
+如下例子中说明了该模式下是如何启动的：
+
+```python
+# torchrun_example.py
+from vllm import LLM, SamplingParams
+
+# 创建提示词（所有 rank 相同）
+prompts = [
+    "Hello, my name is",
+    "The president of the United States is", 
+    "The capital of France is",
+    "The future of AI is",
+]
+
+# 创建采样参数（所有 rank 相同）
+sampling_params = SamplingParams(temperature=0.8, top_p=0.95)
+
+# 关键配置：使用 external_launcher 后端
+llm = LLM(
+    model="facebook/opt-125m",
+    tensor_parallel_size=2,  # 必须与 torchrun 的 --nproc-per-node 参数一致
+    distributed_executor_backend="external_launcher",  # 指定使用外部启动器
+)
+
+# 执行推理
+outputs = llm.generate(prompts, sampling_params)
+
+# 所有 rank 将产生相同的输出
+for output in outputs:
+    prompt = output.prompt
+    generated_text = output.outputs[0].text
+    print(f"Prompt: {prompt!r}, Generated text: {generated_text!r}")
+```
+
+启动命令如下：
+
+```shell
+torchrun --nproc-per-node=2 torchrun_example.py
+```
+
+注意nproc-per-node的数目必须等于tensor_parallel_size的数目
