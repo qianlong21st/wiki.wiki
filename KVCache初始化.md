@@ -1,7 +1,3 @@
-# KVCache初始化
-
-
-
 ## collective_rpc
 
 MultiprocExecutor中实现了collective_rpc，其主要是调用rpc_broadcast_mq来广播rpc请求，并从response_mqs队列中获取输出结果
