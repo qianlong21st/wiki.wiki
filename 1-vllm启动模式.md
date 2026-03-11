@@ -1,4 +1,4 @@
-# grpc_server
+# 1.1 grpc_server
 服务端绑定了grpc的端口，客户端和服务端通过grpc+proto进行通信
 ```
 python -m vllm.entrypoints.grpc_server \
@@ -45,7 +45,7 @@ stub = vllm_engine_pb2_grpc.VllmEngineStub(channel)
 request = vllm_engine_pb2.HealthCheckRequest()
 response = await stub.HealthCheck(request, timeout=5.0)
 ```
-# CLI Server（HTTP通信）
+# 1.2 CLI Server（HTTP通信）
 通过CLI命令直接拉起http服务，对应服务端入口地址：vllm/entrypoints/cli/serve.py
 ```
 vllm serve meta-llama/Llama-3.2-3B-Instruct \
@@ -54,7 +54,7 @@ vllm serve meta-llama/Llama-3.2-3B-Instruct \
   --tensor-parallel-size 2 \
   --gpu-memory-utilization 0.9
 ```
-# vllm.entrypoints.openai.api_server
+# 1.3 vllm.entrypoints.openai.api_server
 通过openai兼容的接口启动的server是通过FastAPI框架拉起的HTTP服务
 ```python
 python -m vllm.entrypoints.openai.api_server \
@@ -63,7 +63,7 @@ python -m vllm.entrypoints.openai.api_server \
   --port 8000
 ```
 
-# API调用形式进行离线批量推理
+# 1.4 API调用形式进行离线批量推理
 ```python
 from vllm import LLM, SamplingParams
 import time
