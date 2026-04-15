@@ -1,5 +1,5 @@
 ```
-(base) qianlong@mindspore186:~$ pip list
+~$ pip list
 Package                   Version
 ------------------------- --------
 aiohappyeyeballs          2.6.1
